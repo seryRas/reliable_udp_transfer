@@ -7,7 +7,7 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
     for(int i = 1; i < inputAmount; i++){
         if(inputs[i][0] == '-'){
             if(strcmp(inputs[i], "--help") && strlen(inputs[i]) != 2){
-                fprintf("unknown option: %s\n", inputs[i]);
+                fprintf(stderr, "unknown option: %s\n", inputs[i]);
                 return EXIT_FAILURE;
             }
 
@@ -31,8 +31,8 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                         return EXIT_FAILURE;
                     }
                     fail = NULL;
-                    inputData->port = strtol(inputs[++i], fail, 10);
-                    if(fail || inputData->port > MAX_PORT_VALUE   || inputData->port < 0){ //zmenit na max port/ min port a skontroluj tie hodnoty
+                    inputData->port = strtol(inputs[++i], &fail, 10);
+                    if(*fail != '\0' || inputData->port > MAX_PORT_VALUE   || inputData->port < 0){ //zmenit na max port/ min port a skontroluj tie hodnoty
                         fprintf(stderr, "wrong port specification\n");
                         return EXIT_FAILURE;
                     }
@@ -89,8 +89,8 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                         return EXIT_FAILURE;
                     }
                     fail = NULL;
-                    inputData->timeout = strtol(inputs[++i], fail, 10);
-                    if(fail || inputData->timeout <= 0) {
+                    inputData->timeout = strtol(inputs[++i], &fail, 10);
+                    if(*fail != '\0' || inputData->timeout <= 0) {
                         fprintf(stderr, "wrong timeout value\n");
                         return EXIT_FAILURE;
                     }

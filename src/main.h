@@ -1,3 +1,6 @@
+#ifndef MAIN_H
+#define MAIN_H
+
 #define _POSIX_C_SOURCE 200112L
 #define _GNU_SOURCE
 
@@ -27,6 +30,7 @@
 #include <pcap/pcap.h>
 #include <sys/socket.h>
 #include <net/if.h>
+
 
 #define MAX_HOST_LEN 64
 #define MAX_FILENAME_LEN 64
@@ -58,3 +62,5 @@ typedef struct {
     type appType;
     bool help;
 } data;
+
+#endif
