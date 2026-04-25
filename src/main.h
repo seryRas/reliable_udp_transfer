@@ -35,6 +35,7 @@
 #define MAX_HOST_LEN 64
 #define MAX_FILENAME_LEN 64
 #define MAX_PORT_VALUE 65535
+#define MAX_MESSAGE_LEN 1300
 
 typedef enum {
     UNDEF,
@@ -43,9 +44,17 @@ typedef enum {
 } type;
 
 typedef enum {
-    IP4,
-    IP6
-} internet_protocol;
+    SUCCESS,
+    END,
+    EXIT_FAIL = -1
+} returnType;
+
+typedef struct {
+    int packetNumber;
+    int controlNumber;
+    int dataChecksum;
+} checkHeader;
+
 
 typedef struct {
     int port;
@@ -55,7 +64,7 @@ typedef struct {
 
     struct sockaddr_in ip4Host;
     struct sockaddr_in6 ip6Host;
-    internet_protocol ipType;
+    int ipType;
 
     char address[MAX_HOST_LEN + 1];
     
@@ -63,4 +72,5 @@ typedef struct {
     bool help;
 } data;
 
+unsigned short checksum(unsigned short *ptr, int nbytes);
 #endif

@@ -126,11 +126,11 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
 
         if(res->ai_family == AF_INET) {
             memcpy(&(inputData->ip4Host), res->ai_addr, res->ai_addrlen);
-            inputData->ipType = IP4;
+            inputData->ipType = AF_INET;
         }
         else {
             memcpy(&(inputData->ip6Host), res->ai_addr, res->ai_addrlen);
-            inputData->ipType = IP6;
+            inputData->ipType = AF_INET6;
         }
 
         freeaddrinfo(res);
