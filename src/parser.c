@@ -1,6 +1,29 @@
 #include "parser.h"
 
+int getSockInAddress(data *inputData) {
+    if(inputData->address[0] == '\0'){
+        fprintf(stderr, "for client type of the app you must define host\n");
+        return EXIT_FAILURE;
+    }
+    struct addrinfo hints = {.ai_socktype = SOCK_DGRAM, .ai_protocol = IPPROTO_UDP};
+    struct addrinfo *res;
+    int result = getaddrinfo(inputData->address, NULL, &hints, &res);
+    if(result) {
+        fprintf(stderr, "failed to get address from hostname | %s\n", gai_strerror(result));
+        return EXIT_FAILURE;
+    }
+    if(res->ai_family == AF_INET) {
+        memcpy(&(inputData->ip4Host), res->ai_addr, res->ai_addrlen);
+        inputData->ipType = IP4;
+    }
+    else {
+        memcpy(&(inputData->ip6Host), res->ai_addr, res->ai_addrlen);
+        inputData->ipType = IP6;
+    }
+    freeaddrinfo(res);
 
+    return EXIT_SUCCESS;
+}
 
 int parseInputs(char *inputs[], int inputAmount, data *inputData) {
     char *fail = NULL;
@@ -32,7 +55,7 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                     }
                     fail = NULL;
                     inputData->port = strtol(inputs[++i], &fail, 10);
-                    if(*fail != '\0' || inputData->port > MAX_PORT_VALUE   || inputData->port < 0){ //zmenit na max port/ min port a skontroluj tie hodnoty
+                    if(*fail != '\0' || inputData->port > MAX_PORT_VALUE   || inputData->port < 0){
                         fprintf(stderr, "wrong port specification\n");
                         return EXIT_FAILURE;
                     }
@@ -109,35 +132,15 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
     }
 
     if(inputData->appType == SENDER) {
-
-        if(inputData->address[0] == '\0'){
-            fprintf(stderr, "for client type of the app you must define host\n");
-            return EXIT_FAILURE;
-        }
-
-        struct addrinfo hints = {.ai_socktype = SOCK_DGRAM, .ai_protocol = IPPROTO_UDP};
-        struct addrinfo *res;
-
-        int result = getaddrinfo(inputData->address, NULL, &hints, &res);
-        if(result) {
-            fprintf(stderr, "failed to get address from hostname | %s\n", gai_strerror(result));
-            return EXIT_FAILURE;
-        }
-
-        if(res->ai_family == AF_INET) {
-            memcpy(&(inputData->ip4Host), res->ai_addr, res->ai_addrlen);
-            inputData->ipType = AF_INET;
-        }
-        else {
-            memcpy(&(inputData->ip6Host), res->ai_addr, res->ai_addrlen);
-            inputData->ipType = AF_INET6;
-        }
-
-        freeaddrinfo(res);
+        int funRes = getSockInAddress(inputData);
+        if(funRes == EXIT_FAILURE) return EXIT_FAILURE;
     }
 
     if(inputData->appType == RECEIVER && inputData->address[0] == '\0') {
         strncpy(inputData->address, "0.0.0.0", MAX_HOST_LEN); 
     }
+
+    if(inputData->timeout == 0) inputData->timeout = 1;
+
     return EXIT_SUCCESS;
 }

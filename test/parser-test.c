@@ -63,12 +63,37 @@ void testAllInputsClient() {
     assert(inputData.file != NULL);
     assert(inputData.timeout == timeoutInt);
     assert(inputData.help == isHelp);
+    assert(inputData.ipType  == IP4);
     fprintf(stdout, "Test PASSED\n");
-
 }
 
+void testIP6sockinaddr() {
+    fprintf(stdout, "Testing all inputs client\n");
+    char appT[] = "-c";
+    
+    char port[] = "123";
+
+    char address[] = "::1";
+
+    struct in6_addr ip6address;
+
+    inet_pton(AF_INET6, address, &ip6address);
+
+
+
+    char *input[] = {"program", appT, "-p", port, "-a", address};
+    data inputData = {0};
+
+    int result = parseInputs(input, sizeof(input)/sizeof(input[0]), &inputData);
+
+    assert(result == 0);
+    assert(IN6_ARE_ADDR_EQUAL(&ip6address, &inputData.ip6Host.sin6_addr));
+    assert(inputData.ipType  == IP6);
+    fprintf(stdout, "Test PASSED\n");
+}
 
 int main() {
     testAllInputsServer();
     testAllInputsClient();
+    testIP6sockinaddr();
 }
