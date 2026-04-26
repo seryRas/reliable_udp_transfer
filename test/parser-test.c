@@ -63,7 +63,7 @@ void testAllInputsClient() {
     assert(inputData.file != NULL);
     assert(inputData.timeout == timeoutInt);
     assert(inputData.help == isHelp);
-    assert(inputData.ipType  == IP4);
+    assert(inputData.ipType  == AF_INET);
     fprintf(stdout, "Test PASSED\n");
 }
 
@@ -88,7 +88,7 @@ void testIP6sockinaddr() {
 
     assert(result == 0);
     assert(IN6_ARE_ADDR_EQUAL(&ip6address, &inputData.ip6Host.sin6_addr));
-    assert(inputData.ipType  == IP6);
+    assert(inputData.ipType  == AF_INET6);
     fprintf(stdout, "Test PASSED\n");
 }
 

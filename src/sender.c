@@ -7,7 +7,9 @@ int openConnection(data *data, struct sockaddr* host) {
         return EXIT_FAIL;
     }
 
-    if(connect(sock, host, sizeof((*host))) != 0) {
+    int hostLen = data->ipType == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+
+    if(connect(sock, host, hostLen) != 0) {
         fprintf(stderr, "failed connection | %s\n", strerror(errno));
         return EXIT_FAIL;
     }
@@ -42,7 +44,7 @@ int buildPacket(data *data, unsigned char **sendData, int packetNumber, int cont
 
 int setupConnection(int startingPacket, int checkNumber, int socket) {
     unsigned char controlMessage[] = "ahoj\0";
-    unsigned char message[sizeof(checkHeader) + sizoef(controlMessage)];
+    unsigned char message[sizeof(checkHeader) + sizeof(controlMessage)];
     unsigned char receiveBuf[sizeof(checkHeader)];
     checkHeader hdr = {0};
     
