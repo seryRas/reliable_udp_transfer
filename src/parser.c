@@ -15,10 +15,12 @@ int getSockInAddress(data *inputData) {
     if(res->ai_family == AF_INET) {
         memcpy(&(inputData->ip4Host), res->ai_addr, res->ai_addrlen);
         inputData->ipType = AF_INET;
+        inputData->ip4Host.sin_port = htons(inputData->port);
     }
     else {
         memcpy(&(inputData->ip6Host), res->ai_addr, res->ai_addrlen);
         inputData->ipType = AF_INET6;
+        inputData->ip6Host.sin6_port = htons(inputData->port);
     }
     freeaddrinfo(res);
 
@@ -112,7 +114,7 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                         return EXIT_FAILURE;
                     }
                     fail = NULL;
-                    inputData->timeout = strtol(inputs[++i], &fail, 10);
+                    inputData->timeout = strtol(inputs[++i], &fail, 10) * MS_IN_SEC;
                     if(*fail != '\0' || inputData->timeout <= 0) {
                         fprintf(stderr, "wrong timeout value\n");
                         return EXIT_FAILURE;
@@ -134,13 +136,30 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
     if(inputData->appType == SENDER) {
         int funRes = getSockInAddress(inputData);
         if(funRes == EXIT_FAILURE) return EXIT_FAILURE;
+        if(inputData->file == NULL)inputData->file = stdin;
     }
 
-    if(inputData->appType == RECEIVER && inputData->address[0] == '\0') {
-        strncpy(inputData->address, "0.0.0.0", MAX_HOST_LEN); 
-    }
+    if(inputData->appType == RECEIVER) {
+        if(inputData->file == NULL)inputData->file = stdout;
+        if(inputData->address[0] == '\0') strncpy(inputData->address, "::", MAX_HOST_LEN);
+        else {
+            int len = strlen(inputData->address);
+            for(int k = 0; k < len; k++){
+                if(inputData->address[k] == '.'){
+                    char temp[strlen(inputData->address) + 1];
+                    strcpy(temp, inputData->address);
+                    sprintf(inputData->address, "::ffff:%s", temp);
+                    break;
+                }
+                if(inputData->address[k] == ':') break;
+            }
+        } 
 
-    if(inputData->timeout == 0) inputData->timeout = 1;
 
+
+    } 
+
+    if(inputData->timeout == 0) inputData->timeout = MS_IN_SEC;
+    
     return EXIT_SUCCESS;
 }

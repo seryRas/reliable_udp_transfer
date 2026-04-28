@@ -5,7 +5,7 @@ LDLIBS := -lpcap
 APP := ipk-rdt
 TEST_BIN := test/parser-test
 TEST_FILE := test/file.test
-SRC := src/main.c src/parser.c
+SRC := src/main.c src/parser.c src/sender.c src/receiver.c
 
 .PHONY: all clean test
 

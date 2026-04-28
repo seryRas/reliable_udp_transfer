@@ -31,11 +31,14 @@
 #include <sys/socket.h>
 #include <net/if.h>
 
-
+#define MS_IN_SEC 1000
 #define MAX_HOST_LEN 64
 #define MAX_FILENAME_LEN 64
 #define MAX_PORT_VALUE 65535
 #define MAX_MESSAGE_LEN 1300
+#define AMOUNT_OF_SAVED_PACKETS 15
+#define FACTOR_TO_GET_RESEND_TIME 5
+#define HANDHSAKE_MESSAGE_LEN 5 //strlen("ahoj")
 
 typedef enum {
     UNDEF,
@@ -53,6 +56,7 @@ typedef struct {
     int packetNumber;
     int controlNumber;
     int dataChecksum;
+    bool last;
 } checkHeader;
 
 
@@ -72,5 +76,11 @@ typedef struct {
     bool help;
 } data;
 
+typedef struct {
+    int size;
+    unsigned char *packet;
+} packetData;
+
 unsigned short checksum(unsigned short *ptr, int nbytes);
+int computePassedTime(struct timespec *start);
 #endif
