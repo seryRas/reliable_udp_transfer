@@ -1,3 +1,3 @@
 #include "main.h"
 
-int sendPackets(data *data);
+int sendApp(data *data);

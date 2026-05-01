@@ -30,20 +30,24 @@
 #include <pcap/pcap.h>
 #include <sys/socket.h>
 #include <net/if.h>
+#include <unistd.h>
 
 #define MS_IN_SEC 1000
 #define MAX_HOST_LEN 64
 #define MAX_FILENAME_LEN 64
 #define MAX_PORT_VALUE 65535
-#define MAX_MESSAGE_LEN 1300
+#define MAX_MESSAGE_LEN (1200 - sizeof(checkHeader))
 #define AMOUNT_OF_SAVED_PACKETS 15
 #define FACTOR_TO_GET_RESEND_TIME 5
 #define HANDHSAKE_MESSAGE_LEN 5 //strlen("ahoj")
+#define SLEEP_TIME 50000 //sleep when only waiting for response in us
 
 typedef enum {
     UNDEF,
     RECEIVER,
     SENDER,
+    UNREC,
+    UNSEN
 } type;
 
 typedef enum {

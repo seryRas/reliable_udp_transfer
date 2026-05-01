@@ -32,90 +32,143 @@ int setupSocket(data *data) {
 }
 
 
-int waitForHandshake(int *controlNumber, int *lastPacket, data *data, int socket) {
-    struct pollfd pfd = {.fd = socket, .events = POLLIN};
+int waitForHandshake(int *controlNumber, int *lastPacket, data *data, int sock) {
+    struct pollfd pfd = {.fd = sock, .events = POLLIN};
 
     struct sockaddr_storage senderAddress;
-    unsigned char recBuf[sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN];
-    int res;
-    if((res = poll(&pfd, 1, data->timeout)) == -1) {
-        fprintf(stderr, "poll failed | %s\n", strerror(errno));
-        close(socket);
-        return EXIT_FAIL;
-    }
-
-    if(res == 0) {
-        fprintf(stderr, "failed to make a handshake, timed out\n");
-        close(socket);
-        return EXIT_FAIL;
-    }
     socklen_t addrLen = sizeof(senderAddress);
-    int read = recvfrom(socket, recBuf, sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN, 0, (struct sockaddr *)&senderAddress, addrLen);
 
-    if(read < sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN) { //toto asi skor riesit cez loop lebo vsak to moze byt len random sprava a skusat znovu do timeoutu
-        fprintf(stderr, "wrong message\n");
-        close(socket);
-        return EXIT_FAIL;
-    }
-
+    unsigned char recBuf[sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN];
     checkHeader *receivedHeader = (checkHeader *)recBuf;
-    char *message = recBuf + sizeof(checkHeader);
-    
-    //prerobit a cakat na novu spravu
-    if(strcmp("ahoj", message)) {
-        fprintf(stderr, "wrong control message\n");
-        close(socket);
+    char *message =(char *) recBuf + sizeof(checkHeader);
+
+
+    int res;
+    unsigned int readAmount;
+
+    struct timespec handshakeBeginning;
+    if(clock_gettime(CLOCK_MONOTONIC, &handshakeBeginning)) {
+        fprintf(stderr, "failed to get time of handshake beginning | %s\n", strerror(errno));
+        close(sock);
         return EXIT_FAIL;
+    }
+    int passed;
+
+    while(true) {
+        passed = computePassedTime(&handshakeBeginning);
+
+        if(passed > data->timeout) {
+            fprintf(stderr, "handshake timedout\n");
+            close(sock);
+            return EXIT_FAIL;
+        }
+
+        if((res = poll(&pfd, 1, data->timeout - passed)) == -1) {
+            fprintf(stderr, "poll failed | %s\n", strerror(errno));
+            close(sock);
+            return EXIT_FAIL;
+        }
+
+        if(res == 0) continue;
+        addrLen = sizeof(senderAddress);
+        readAmount = recvfrom(sock, recBuf, sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN, 0, (struct sockaddr *)&senderAddress, &addrLen);
+
+        if(readAmount < sizeof(checkHeader) + HANDHSAKE_MESSAGE_LEN) continue;
+
+        if(strcmp("ahoj", message)) continue;
+
+        if(checksum((unsigned short*)message, readAmount - sizeof(checkHeader)) != receivedHeader->dataChecksum) continue;
+
+        break;
     }
 
-    //toto potom zrusit a potom cakat na novu spravu
-    if(checksum((unsigned short*)message, read - sizeof(checkHeader)) != receivedHeader->dataChecksum) {
-        fprintf(stderr, "wrong chceksum\n");
-        close(socket);
-        return EXIT_FAIL;
-    }
     (*controlNumber) = receivedHeader->controlNumber;
     (*lastPacket) = receivedHeader->packetNumber;
 
-    if(connect(socket, (struct sockaddr *)&senderAddress, sizeof(struct sockaddr_storage))) {
+    if(connect(sock, (struct sockaddr *)&senderAddress, sizeof(struct sockaddr_storage))) {
         fprintf(stderr, "Failed connect | %s\n", strerror(errno));
-        close(socket);
+        close(sock);
         return EXIT_FAIL;
     }
 
-    checkHeader returnMessage = {.controlNumber = *controlNumber, .packetNumber = *lastPacket, 0};
+
+
+    checkHeader returnMessage = {.controlNumber = *controlNumber, .packetNumber = *lastPacket};
+    returnMessage.dataChecksum = 0;
+    returnMessage.last = 0;
     returnMessage.dataChecksum = checksum((unsigned short *)&returnMessage, sizeof(returnMessage));
 
-    send(socket, &returnMessage, sizeof(checkHeader), 0);
+    send(sock, &returnMessage, sizeof(checkHeader), 0);
 
     return SUCCESS;
 }
 
-//spravit odpoved na packety a mozme ist testovat
-int receive(data *data) {
+    
+int buildSendResponse(int sock, int controlNumber, checkHeader* receivedHeader, checkHeader *returnPacket) {
+    returnPacket->packetNumber = receivedHeader->packetNumber;
+    returnPacket->controlNumber = controlNumber;
+    returnPacket->last = 0;
+    returnPacket->dataChecksum = 0;
+    returnPacket->dataChecksum = checksum((unsigned short*)returnPacket, sizeof(checkHeader));
 
-    int sock = setupSocket(data);
-    int controlNumber;
-    int lastReceived;
-    if(waitForHandshake(&controlNumber, &lastReceived, data, sock) == EXIT_FAIL) return EXIT_FAIL;
+    if(send(sock, returnPacket, sizeof(checkHeader), 0) == EXIT_FAIL) {
+        fprintf(stderr, "send failed | %s\n", strerror(errno));
+        close(sock);
+        return EXIT_FAIL;
+    }
+    return SUCCESS;
+}
 
+int getProcessPacket(unsigned char *receivedBuf, checkHeader *receivedHeader, int controlNumber, 
+                            int *lastReceived, int sock, checkHeader *returnPacket, data *data, int sizeBuf) {
+    unsigned int receivedSize;
+    unsigned char *receivedMessage = receivedBuf + sizeof(checkHeader);
+    
+    receivedSize = recv(sock, receivedBuf, sizeBuf, 0);
+    if(receivedSize < sizeof(checkHeader)) return END;
+    
+    if(receivedHeader->controlNumber == controlNumber && receivedHeader->packetNumber == *lastReceived) {
+        if(buildSendResponse(sock, controlNumber, receivedHeader, returnPacket) == EXIT_FAIL) return EXIT_FAIL;
+        return END;
+    }
+
+    if(receivedHeader->controlNumber != controlNumber || receivedHeader->packetNumber != *lastReceived + 1) return END;
+    if(receivedHeader->dataChecksum != checksum((unsigned short*) receivedMessage, receivedSize - sizeof(checkHeader))) return END;
+    if(fwrite(receivedMessage, sizeof(unsigned char), receivedSize - sizeof(checkHeader), data->file) != receivedSize - sizeof(checkHeader)) {
+        fprintf(stderr, "fwrite failed | %s\n", strerror(errno));
+        close(sock);
+        return EXIT_FAIL;
+    }
+    
+    *lastReceived = receivedHeader->packetNumber;
+    
+    if(buildSendResponse(sock, controlNumber, receivedHeader, returnPacket) == EXIT_FAIL) return EXIT_FAIL;
+    return SUCCESS;
+}
+// to poll na konci prerobit
+int receivePackets(int sock, data *data, int controlNumber, int lastReceived) {
     struct timespec lastConfirmedTime;
     if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime)) {
         fprintf(stderr, "clock failed | %s\n", strerror(errno));
         close(sock);
         return EXIT_FAIL;
     }
-
     struct pollfd pfd = {.fd = sock, .events = POLLIN};
     int passedTime;
     int pollRes;
-    int receivedSize;
+    int res;
     unsigned char receivedBuf[MAX_MESSAGE_LEN + sizeof(checkHeader)];
     checkHeader *receivedHeader = (checkHeader*)receivedBuf;
-    unsigned char *receivedMessage = receivedBuf + sizeof(checkHeader);
     checkHeader returnPacket;
+
     while(true) {
         passedTime = computePassedTime(&lastConfirmedTime);
+        if(passedTime > data->timeout) {
+            fprintf(stderr, "connection timed out\n");
+            close(sock);
+            return EXIT_FAIL;
+        }
+
         pollRes = poll(&pfd, 1, data->timeout - passedTime);
 
         if(pollRes == -1) {
@@ -130,31 +183,45 @@ int receive(data *data) {
             return EXIT_FAIL;
         }
 
-        receivedSize = recv(sock, receivedBuf, sizeof(receivedBuf), 0);
+        if((res = getProcessPacket(receivedBuf, receivedHeader, controlNumber, &lastReceived, sock, &returnPacket, data, sizeof(receivedBuf))) == END) continue;
 
-        if(receivedSize < sizeof(checkHeader)) continue;
-        
-        if(receivedHeader->controlNumber != controlNumber || receivedHeader->packetNumber != lastReceived + 1) continue;
+        if(res == EXIT_FAIL) return EXIT_FAIL;
 
-        if(receivedHeader->dataChecksum != checksum((unsigned short*) receivedMessage, receivedSize - sizeof(checkHeader))) continue;
-//posetrit aby ked sa mi strati posledna odpoved tak ju poslem znovu, asi by som vzdy na konci cakal do konca timeoutu pre istotu ci netreba este jednu odpoved poslat, alebo mozno len do polky timeoutu uvidim
-        if(fwrite(receivedMessage, sizeof(unsigned char), receivedSize - sizeof(checkHeader), data->file) != receivedSize - sizeof(checkHeader)) {
-            fprintf(stderr, "fwrite failed | %s\n", strerror(errno));
-            close(sock);
-            return EXIT_FAIL;
-        }
-        
-        lastReceived = receivedHeader->packetNumber;
-        
+
         if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime)) {
             fprintf(stderr, "clock failed | %s\n", strerror(errno));
             close(sock);
             return EXIT_FAIL;
         }
 
-        if(receivedHeader->last) break;
-
+        if(receivedHeader->last) {
+            while(true) {
+                passedTime = computePassedTime(&lastConfirmedTime);
+                if(passedTime > data->timeout) {
+                    break;
+                }
+                pollRes = poll(&pfd, 1, data->timeout - passedTime);
+                if(pollRes > 0) send(sock, &returnPacket, sizeof(checkHeader), 0);
+            }
+            break;
+        }
     }
+    return SUCCESS;
+}
 
+int receive(data *data) {
+
+    int sock = setupSocket(data);
+    if(sock == EXIT_FAIL) return EXIT_FAIL;
+    int controlNumber;
+    int lastReceived;
+    if(waitForHandshake(&controlNumber, &lastReceived, data, sock) == EXIT_FAIL) return EXIT_FAIL;
+
+    int res = receivePackets(sock, data, controlNumber, lastReceived);
+    close(sock);
+    if(res == EXIT_FAIL) return EXIT_FAIL;
+
+
+    return SUCCESS;
 }
 

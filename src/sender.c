@@ -11,6 +11,7 @@ int openConnection(data *data, struct sockaddr* host) {
 
     if(connect(sock, host, hostLen) != 0) {
         fprintf(stderr, "failed connection | %s\n", strerror(errno));
+        close(sock);
         return EXIT_FAIL;
     }
 
@@ -19,7 +20,7 @@ int openConnection(data *data, struct sockaddr* host) {
 
 int buildPacket(data *data, unsigned char **sendData, int packetNumber, int controlNumber) {
     unsigned char buf[MAX_MESSAGE_LEN + 1];
-    int read = fread(buf, 1, MAX_MESSAGE_LEN, data->file);
+    unsigned int read = fread(buf, 1, MAX_MESSAGE_LEN, data->file);
     if(read < MAX_MESSAGE_LEN && ferror(data->file)){
         fprintf(stderr, "error while reading file | %s\n", strerror(errno));
         return EXIT_FAIL;
@@ -43,12 +44,12 @@ int buildPacket(data *data, unsigned char **sendData, int packetNumber, int cont
 }
 
 
-//tuna potom este pridat ze to skusi potom neskor znova
-int setupConnection(int timeout,int startingPacket, int checkNumber, int socket) {
+int setupConnection(int timeout,int startingPacket, int checkNumber, int sock) {
     unsigned char controlMessage[] = "ahoj";
     unsigned char message[sizeof(checkHeader) + sizeof(controlMessage)];
     unsigned char receiveBuf[sizeof(checkHeader)];
     checkHeader hdr = {0};
+    checkHeader checksumHeader;
     
     hdr.packetNumber = startingPacket;
     hdr.controlNumber = checkNumber;
@@ -57,34 +58,64 @@ int setupConnection(int timeout,int startingPacket, int checkNumber, int socket)
     memcpy(message, &hdr, sizeof(hdr));
     memcpy(message + sizeof(checkHeader), controlMessage, sizeof(controlMessage));
 
-    if(send(socket, message, sizeof(message), 0) == -1) {
+    if(send(sock, message, sizeof(message), 0) == -1) {
         fprintf(stderr, "failed to send setup message | %s\n", strerror(errno));
-        close(socket);
+        close(sock);
         return EXIT_FAIL;
     }
-    struct pollfd pollFd = {.fd = socket, .events = POLLIN};
+
+    struct timespec handshakeBeginning;
+
+    if(clock_gettime(CLOCK_MONOTONIC, &handshakeBeginning)) {
+        fprintf(stderr, "failed to get time | %s\n", strerror(errno));
+        close(sock);
+        return EXIT_FAIL;
+    }
+
+    int passed;
+    int sends = 1;
+    int resendTimer = timeout / FACTOR_TO_GET_RESEND_TIME;
+    struct pollfd pollFd = {.fd = sock, .events = POLLIN};
     int res;
-    if((res = poll(&pollFd, 1, timeout)) == -1) {
-        fprintf(stderr, "poll failed | %s\n", strerror(errno));
-        close(socket);
-        return EXIT_FAIL;
-    }
+    int read;
+    checkHeader *helper = (checkHeader*)receiveBuf;
 
-    if(res == 0){
-        fprintf(stderr, "failed to handshake, timed out\n");
-        close(socket);
-        return EXIT_FAIL;
-    }
+    while(true){
+    
 
-    int read = recv(socket, receiveBuf, sizeof(checkHeader), 0);
-//tuna prvu podmienku potom zrusit lebo cakame na timeout, a pridat kontrolu checksumu
-    if((unsigned long)read < sizeof(checkHeader) || ((checkHeader *) receiveBuf)->controlNumber != checkNumber 
-                                  || ((checkHeader *) receiveBuf)->packetNumber != startingPacket) {
-        fprintf(stderr, "failed to setup connection | %s\n", strerror(errno));
-        close(socket);
-        return EXIT_FAIL;
-    }
+        passed = computePassedTime(&handshakeBeginning);
 
+        if(passed > timeout) {
+            fprintf(stderr, "handshake timed out\n");
+            close(sock);
+            return EXIT_FAIL;
+        }
+
+        if(passed > resendTimer * sends) {
+            sends++;
+            send(sock, message, sizeof(message), 0);
+        }
+
+
+        if((res = poll(&pollFd, 1, timeout / 10)) == -1) {
+            fprintf(stderr, "poll failed | %s\n", strerror(errno));
+            close(sock);
+            return EXIT_FAIL;
+        }
+
+        if(res == 0)continue;
+
+        read = recv(sock, receiveBuf, sizeof(checkHeader), 0);
+        if((unsigned long)read < sizeof(checkHeader) || helper->controlNumber != checkNumber 
+        || helper->packetNumber != startingPacket) continue;
+
+        memcpy(&checksumHeader, helper, sizeof(checkHeader));
+        checksumHeader.dataChecksum = 0;
+        if(checksum((unsigned short*)&checksumHeader, sizeof(checkHeader)) != helper->dataChecksum) continue;
+        
+        break;
+
+    }
     return SUCCESS;
 }
 
@@ -113,20 +144,73 @@ void freeConfirmedPackets(int currentIndex, int receivedPacket, int currentPacke
     }
 }
 
+int buildAndSend(int index, packetData *packetArray, int *lastPacket, int packetNumber, int sock, data *data, int checkNumber){
+    int packetSize;
+    if((packetSize = buildPacket(data, &((packetArray[index]).packet), packetNumber, checkNumber)) == EXIT_FAIL) {
+        freePacketArray(packetArray);
+        close(sock);
+        return EXIT_FAIL;
+    }
+    packetArray[index].size = packetSize;
+    if((unsigned long)packetSize < MAX_MESSAGE_LEN + sizeof(checkHeader)) {
+        *lastPacket = packetNumber;
+    }
+    if(send(sock, packetArray[index].packet, packetSize, 0) == -1) {
+        freePacketArray(packetArray);
+        close(sock);
+        fprintf(stderr, "send failed | %s\n", strerror(errno));
+        return EXIT_FAIL;
+    }
+    return SUCCESS;
+}
 
-int sendPackets(data *data){
-    int socket = openConnection(data, data->ipType == AF_INET ? (struct sockaddr *)&data->ip4Host : (struct sockaddr *)&data->ip6Host);
-    if(socket == EXIT_FAIL) return EXIT_FAIL;
-    checkHeader* helper;
-    int packetNumber = rand() / 2; //divide by 2 so we dont have to care about overflowing might change later
-    int checkNumber = rand();
-    packetData packetArray[AMOUNT_OF_SAVED_PACKETS] = {{0, NULL}};
+int checkReturnPacket(int sock, checkHeader* helper, int checkNumber, int *lastConfirmed, int packetNumber, packetData *packetArray, 
+                    int *amountOfSavedPackets, struct timespec *lastConfirmedTime, int *resendTimes, int index) {
+    
+    checkHeader checksumHelp;
+    
+    memcpy(&checksumHelp, helper, sizeof(checkHeader));
+    checksumHelp.dataChecksum = 0;
+    if(helper->controlNumber == checkNumber && helper->packetNumber > (*lastConfirmed) &&
+    helper->dataChecksum == checksum((unsigned short*) &checksumHelp, sizeof(checkHeader))) {
+    
+        *lastConfirmed = helper->packetNumber;
+        freeConfirmedPackets(index, *lastConfirmed, packetNumber, packetArray, amountOfSavedPackets);
+        if(clock_gettime(CLOCK_MONOTONIC, lastConfirmedTime) == -1) {
+            fprintf(stderr, "failed to get time | %s\n", strerror(errno));
+            close(sock);
+            freePacketArray(packetArray);
+            return EXIT_FAIL;
+        }
+        *resendTimes = 0;
+    }
+    return SUCCESS;
+}
+
+int receiveAndCheck(int sock, packetData *packetArray, int checkNumber, int *lastConfirmed, int packetNumber, 
+                            int *amountOfSavedPackets, struct timespec *lastConfirmedTime, int *resendTimes, int index) {
+    
     unsigned char receivedBuf[sizeof(checkHeader)];
-    if(setupConnection(data->timeout, packetNumber, checkNumber, socket) == EXIT_FAIL) return EXIT_FAIL;
+    int receivedSize = recv(sock, receivedBuf, sizeof(checkHeader), MSG_DONTWAIT);
+    if(receivedSize == -1) {
+        if(errno != EAGAIN && errno != EWOULDBLOCK){
+            fprintf(stderr, "recv failed | %s\n", strerror(errno));
+            close(sock);
+            freePacketArray(packetArray);
+            return EXIT_FAIL;
+        }
+    }
+    else if(receivedSize == sizeof(checkHeader)) {
+        if(checkReturnPacket(sock, (checkHeader*)receivedBuf, checkNumber, lastConfirmed, packetNumber, packetArray,
+                amountOfSavedPackets, lastConfirmedTime, resendTimes, index) == EXIT_FAIL) return EXIT_FAIL;
+    }
+    return SUCCESS;
+}
+
+int sendData(data *data, int packetNumber, int checkNumber, int sock) {
+    packetData packetArray[AMOUNT_OF_SAVED_PACKETS] = {{0, NULL}};
     short index = 0;
     int lastConfirmed = packetNumber;
-    int packetSize;
-    int receivedSize;
     int amountOfSavedPackets = 0;
     struct timespec lastConfirmedTime;
     int passed;
@@ -137,73 +221,36 @@ int sendPackets(data *data){
 
     if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime) == -1) {
         fprintf(stderr, "failed to get time | %s\n", strerror(errno));
-        close(socket);
+        close(sock);
         return EXIT_FAIL;
     }
+
+
     while(lastConfirmed != lastPacket) {
         if(amountOfSavedPackets < AMOUNT_OF_SAVED_PACKETS - 1 && lastPacket == -1){
             index++;
             index %= AMOUNT_OF_SAVED_PACKETS;
             packetNumber++;
-            if((packetSize = buildPacket(data, &((packetArray[index]).packet), packetNumber, checkNumber)) == EXIT_FAIL) {
-                freePacketArray(packetArray);
-                close(socket);
-                return EXIT_FAIL;
-            }
-            packetArray[index].size = packetSize;
-
-            if((unsigned long)packetSize < MAX_MESSAGE_LEN) {
-                lastPacket = packetNumber;
-            }
-
-
-            if(send(socket, packetArray[index].packet, packetSize, 0) == -1) {
-                freePacketArray(packetArray);
-                close(socket);
-                fprintf(stderr, "send failed | %s\n", strerror(errno));
-                return EXIT_FAIL;
-            }
             amountOfSavedPackets++;
-
+            if(buildAndSend(index, packetArray, &lastPacket, packetNumber, sock, data, checkNumber) == EXIT_FAIL) return EXIT_FAIL;
         }
 
-        receivedSize = recv(socket, receivedBuf, sizeof(checkHeader), MSG_DONTWAIT);
-        if(receivedSize == -1) {
-            if(errno != EAGAIN && errno != EWOULDBLOCK){
-                fprintf(stderr, "recv failed | %s\n", strerror(errno));
-                close(socket);
-                freePacketArray(packetArray);
-                return EXIT_FAIL;
-            }
-        }
-        else if(receivedSize == sizeof(checkHeader)) {
-            helper = (checkHeader *)receivedBuf;
-            if(helper->controlNumber == checkNumber && helper->packetNumber > lastConfirmed) {
-                lastConfirmed = helper->packetNumber;
-                freeConfirmedPackets(index, lastConfirmed, packetNumber, packetArray, &amountOfSavedPackets);
-                if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime) == -1) {
-                    fprintf(stderr, "failed to get time | %s\n", strerror(errno));
-                    close(socket);
-                    freePacketArray(packetArray);
-                    return EXIT_FAIL;
-                }
-                resendTimes = 0;
-            }
-        }
+        if(receiveAndCheck(sock, packetArray, checkNumber, &lastConfirmed, packetNumber, &amountOfSavedPackets,
+                                                        &lastConfirmedTime, &resendTimes, index) == EXIT_FAIL) return EXIT_FAIL;
 
         if((passed = computePassedTime(&lastConfirmedTime)) == -1){
-            close(socket);
+            close(sock);
             freePacketArray(packetArray);
             return EXIT_FAIL;
         }
 
-        if(passed > minTimeToResend * resendTimes + 1) {
+        if(passed > minTimeToResend * (resendTimes + 1)) {
             resendTimes++;
             resendIndex = index - (packetNumber - (lastConfirmed + 1));
             if(resendIndex < 0) resendIndex += AMOUNT_OF_SAVED_PACKETS;
             while(true) {
                 resendIndex %= AMOUNT_OF_SAVED_PACKETS;
-                send(socket, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
+                send(sock, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
                 if((resendIndex++) == index) break;
             }
 
@@ -211,13 +258,27 @@ int sendPackets(data *data){
 
         if(passed > data->timeout) {
             fprintf(stderr, "connection timedout\n");
-            close(socket);
+            close(sock);
             freePacketArray(packetArray);
             return EXIT_FAIL;
         }
+
+        if(!(amountOfSavedPackets < AMOUNT_OF_SAVED_PACKETS - 1 && lastPacket == -1) && data->timeout - passed > SLEEP_TIME) usleep(SLEEP_TIME);
     }
-    close(socket);
     freePacketArray(packetArray);
     return SUCCESS;
+}
+
+int sendApp(data *data){
+    int sock = openConnection(data, data->ipType == AF_INET ? (struct sockaddr *)&data->ip4Host : (struct sockaddr *)&data->ip6Host);
+    if(sock == EXIT_FAIL) return EXIT_FAIL;
+    srand(time(NULL));
+    int packetNumber = rand() / 2; //divide by 2 so we dont have to care about overflowing might change later
+    int checkNumber = rand();
+    if(setupConnection(data->timeout, packetNumber, checkNumber, sock) == EXIT_FAIL) return EXIT_FAIL;
+    int res = sendData(data, packetNumber, checkNumber, sock);
+
+    close(sock);
+    return res;
 }
 
