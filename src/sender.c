@@ -74,7 +74,7 @@ int setupConnection(int timeout,int startingPacket, int checkNumber, int sock) {
 
     int passed;
     int sends = 1;
-    int resendTimer = timeout / FACTOR_TO_GET_RESEND_TIME;
+    int resendTimer = timeout / FACTOR_BETWEEN_SENDS;
     struct pollfd pollFd = {.fd = sock, .events = POLLIN};
     int res;
     int read;
@@ -215,9 +215,10 @@ int sendData(data *data, int packetNumber, int checkNumber, int sock) {
     struct timespec lastConfirmedTime;
     int passed;
     int resendTimes = 0;
-    int minTimeToResend = data->timeout / FACTOR_TO_GET_RESEND_TIME;
     int resendIndex;
     int lastPacket = -1;
+
+    int sleepTime = data->timeout * US_IN_MS / FACTOR_BETWEEN_SENDS;
 
     if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime) == -1) {
         fprintf(stderr, "failed to get time | %s\n", strerror(errno));
@@ -242,19 +243,7 @@ int sendData(data *data, int packetNumber, int checkNumber, int sock) {
             close(sock);
             freePacketArray(packetArray);
             return EXIT_FAIL;
-        }
-
-        if(passed > minTimeToResend * (resendTimes + 1)) {
-            resendTimes++;
-            resendIndex = index - (packetNumber - (lastConfirmed + 1));
-            if(resendIndex < 0) resendIndex += AMOUNT_OF_SAVED_PACKETS;
-            while(true) {
-                resendIndex %= AMOUNT_OF_SAVED_PACKETS;
-                send(sock, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
-                if((resendIndex++) == index) break;
-            }
-
-        }
+        }        
 
         if(passed > data->timeout) {
             fprintf(stderr, "connection timedout\n");
@@ -263,9 +252,29 @@ int sendData(data *data, int packetNumber, int checkNumber, int sock) {
             return EXIT_FAIL;
         }
 
-        if(!(amountOfSavedPackets < AMOUNT_OF_SAVED_PACKETS - 1 && lastPacket == -1) && data->timeout - passed > SLEEP_TIME) usleep(SLEEP_TIME);
+        if(!(amountOfSavedPackets < AMOUNT_OF_SAVED_PACKETS - 1 && lastPacket == -1) && (data->timeout - passed) * US_IN_MS > sleepTime) {
+            resendIndex = index - (packetNumber - (lastConfirmed + 1));
+            if(resendIndex < 0) resendIndex += AMOUNT_OF_SAVED_PACKETS;
+            while(true) {
+                resendIndex %= AMOUNT_OF_SAVED_PACKETS;
+                send(sock, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
+                if((resendIndex++) == index) break;
+            }
+            usleep(sleepTime);
+        }
     }
     freePacketArray(packetArray);
+    unsigned char confirmEnd[] = "end";
+    checkHeader lastHeader = {.packetNumber = packetNumber, .controlNumber = checkNumber, .last = 0, .dataChecksum = 0};
+    lastHeader.dataChecksum = checksum((unsigned short*) confirmEnd, sizeof(confirmEnd));
+    unsigned char message[sizeof(checkHeader) + sizeof(confirmEnd)];
+    memcpy(message, &lastHeader, sizeof(checkHeader));
+    memcpy(message + sizeof(checkHeader), confirmEnd, sizeof(confirmEnd));
+    for(int k = 0; k < 5; k++){
+        send(sock, message, sizeof(message), 0);
+        usleep(sleepTime);
+    }
+    close(sock);
     return SUCCESS;
 }
 

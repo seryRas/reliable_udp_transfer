@@ -91,6 +91,7 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                     inputData->file = fopen(inputs[i], "w");
                     if(inputData->file == NULL){
                         fprintf(stderr, "Failed to open file: %s\n", inputs[i]);
+                        for(int j = 0; j < inputAmount; j++) fprintf(stderr, "%s\n", inputs[j]);
                         return EXIT_FAIL;
                     }
                     continue;
@@ -111,9 +112,10 @@ int parseInputs(char *inputs[], int inputAmount, data *inputData) {
                         continue;
                     }
 
-                    inputData->file = fopen(inputs[++i], "r");
+                    inputData->file = fopen(inputs[i], "r");
                     if(inputData->file == NULL){
                         fprintf(stderr, "Failed to open file: %s\n", inputs[i]);
+                        for(int j = 0; j < inputAmount; j++) fprintf(stderr, "%s\n", inputs[j]);
                         return EXIT_FAIL;
                     }
 

@@ -33,14 +33,15 @@
 #include <unistd.h>
 
 #define MS_IN_SEC 1000
+#define US_IN_MS 1000
 #define MAX_HOST_LEN 64
 #define MAX_FILENAME_LEN 64
 #define MAX_PORT_VALUE 65535
 #define MAX_MESSAGE_LEN (1200 - sizeof(checkHeader))
 #define AMOUNT_OF_SAVED_PACKETS 15
-#define FACTOR_TO_GET_RESEND_TIME 5
 #define HANDHSAKE_MESSAGE_LEN 5 //strlen("ahoj")
-#define SLEEP_TIME 50000 //sleep when only waiting for response in us
+#define ENDING_MESSAGE_LEN 4 //strlen("end")
+#define FACTOR_BETWEEN_SENDS 100 // divide timeout by this number to get time to sleep between loops(if timeout is 1 sec the program will sleep for 10ms then send another packet)
 
 typedef enum {
     UNDEF,

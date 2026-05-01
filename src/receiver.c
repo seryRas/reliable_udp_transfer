@@ -195,17 +195,30 @@ int receivePackets(int sock, data *data, int controlNumber, int lastReceived) {
         }
 
         if(receivedHeader->last) {
+            unsigned char lastMessageBuffer[sizeof(checkHeader) + ENDING_MESSAGE_LEN];
+            checkHeader *helper = (checkHeader*) lastMessageBuffer;
+            unsigned char *message = lastMessageBuffer + sizeof(checkHeader);
             while(true) {
                 passedTime = computePassedTime(&lastConfirmedTime);
                 if(passedTime > data->timeout) {
                     break;
                 }
                 pollRes = poll(&pfd, 1, data->timeout - passedTime);
-                if(pollRes > 0) send(sock, &returnPacket, sizeof(checkHeader), 0);
+
+
+                if(pollRes > 0) {
+                    res = recv(sock, lastMessageBuffer, sizeof(checkHeader) + ENDING_MESSAGE_LEN, 0);
+                    if((unsigned)res > sizeof(checkHeader)) {
+                        if(helper->controlNumber == controlNumber && helper->dataChecksum == checksum((unsigned short*)message, res - sizeof(checkHeader)) && !strcmp((char *)message, "end")) break;
+                        else send(sock, &returnPacket, sizeof(checkHeader), 0); 
+                    }
+
+                }
             }
             break;
         }
     }
+    close(sock);
     return SUCCESS;
 }
 
