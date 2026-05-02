@@ -106,7 +106,7 @@ int setupConnection(int timeout,int startingPacket, int checkNumber, int sock) {
         if(res == 0)continue;
 
         read = recv(sock, receiveBuf, sizeof(checkHeader), 0);
-        if((unsigned long)read < sizeof(checkHeader) || helper->controlNumber != checkNumber 
+        if(read < (int)sizeof(checkHeader) || helper->controlNumber != checkNumber 
         || helper->packetNumber != startingPacket) continue;
 
         memcpy(&checksumHeader, helper, sizeof(checkHeader));
@@ -257,7 +257,7 @@ int sendData(data *data, int packetNumber, int checkNumber, int sock) {
             if(resendIndex < 0) resendIndex += AMOUNT_OF_SAVED_PACKETS;
             while(true) {
                 resendIndex %= AMOUNT_OF_SAVED_PACKETS;
-                send(sock, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
+                if(packetArray[resendIndex].packet) send(sock, packetArray[resendIndex].packet, packetArray[resendIndex].size, 0);
                 if((resendIndex++) == index) break;
             }
             usleep(sleepTime);
@@ -265,7 +265,8 @@ int sendData(data *data, int packetNumber, int checkNumber, int sock) {
     }
     freePacketArray(packetArray);
     unsigned char confirmEnd[] = "end";
-    checkHeader lastHeader = {.packetNumber = packetNumber, .controlNumber = checkNumber, .last = 0, .dataChecksum = 0};
+    checkHeader lastHeader = {0};
+    lastHeader.controlNumber = checkNumber;
     lastHeader.dataChecksum = checksum((unsigned short*) confirmEnd, sizeof(confirmEnd));
     unsigned char message[sizeof(checkHeader) + sizeof(confirmEnd)];
     memcpy(message, &lastHeader, sizeof(checkHeader));

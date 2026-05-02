@@ -1,6 +1,5 @@
 CC := gcc
 CFLAGS := -std=c11 -Wall -Wextra -pedantic -I./src
-LDLIBS := -lpcap
 
 APP := ipk-rdt
 TEST_BIN := test/parser-test
@@ -20,6 +19,7 @@ $(TEST_BIN): test/parser-test.c src/main.h src/parser.h src/parser.c
 	$(CC) $(CFLAGS) $< -o $@ $(LDLIBS)
 
 	./test/parser-test
+	bash ./test/test_transfer.sh
 	make clean
 
 clean:

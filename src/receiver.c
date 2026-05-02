@@ -159,7 +159,7 @@ int receivePackets(int sock, data *data, int controlNumber, int lastReceived) {
     int res;
     unsigned char receivedBuf[MAX_MESSAGE_LEN + sizeof(checkHeader)];
     checkHeader *receivedHeader = (checkHeader*)receivedBuf;
-    checkHeader returnPacket;
+    checkHeader returnPacket = {0};
 
     while(true) {
         passedTime = computePassedTime(&lastConfirmedTime);
