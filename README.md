@@ -1,198 +1,110 @@
-# IPK Reliable Data Transfer (ipk-rdt)
+# ipk-rdt
 
-Implementation of a custom UDP-based reliable file transfer application. The program implements a stop-and-wait–style sliding window protocol over UDP with a handshake, packet acknowledgment, retransmission on timeout, and support for both IPv4 and IPv6.
+A C11 implementation of a custom UDP-based reliable file transfer CLI (`ipk-rdt`), developed as a course project for IPK (Computer Communications and Networks) at FIT VUT.
 
----
+It transfers arbitrary binary or text streams between a sender and receiver over UDP using a session handshake, Go-Back-N–style sliding window with retransmissions, 16-bit Internet checksum verification, and dual-stack IPv4/IPv6 support.
 
-## Build and run instructions
+## How it works
 
-To build the project run **`make`** in the **root** folder.
+### Packet format
 
-To run the application use:
+Every UDP datagram starts with a `checkHeader` struct (`src/main.h`), followed by optional payload bytes up to a 1200-byte total datagram cap (`MAX_MESSAGE_LEN = 1200 - sizeof(checkHeader)`):
 
+- `packetNumber`: sequence number initialized to a random non-negative value (`rand() / 2`) at handshake and incremented by 1 per data packet.
+- `controlNumber`: random per-session identifier used to filter out stray datagrams.
+- `dataChecksum`: 16-bit one's complement Internet checksum (RFC 1071) computed over the payload for data/control packets, or over the header (with `dataChecksum = 0`) for ACK packets.
+- `last`: boolean flag marking the final data packet (set when fewer than `MAX_MESSAGE_LEN` bytes are read from the input stream).
+
+### Protocol flow
+
+1. **Handshake:** The sender sends `checkHeader` + `"ahoj\0"` with the initial `packetNumber` and `controlNumber`, retrying at intervals of `timeout / 100` until an ACK header arrives or `timeout` elapses. The receiver validates the handshake, connects its UDP socket to the sender's address, and replies with an ACK.
+2. **Sliding window transfer:** The sender maintains a 30-slot ring buffer allowing up to 29 unacknowledged packets in flight. When the window is full or the final packet has been sent, unacknowledged packets from `lastConfirmed + 1` onward are retransmitted every `timeout / 100`. The receiver accepts packets strictly in order (`lastReceived + 1`), verifies `controlNumber` and `dataChecksum`, writes payload bytes directly to the output stream, and replies with an ACK (also re-ACKing duplicates of `lastReceived`).
+3. **Teardown:** Once the final packet is acknowledged, the sender transmits a termination packet (`checkHeader` + `"end\0"`) 5 times spaced by `timeout / 100`. After receiving the final data packet, the receiver waits up to `timeout` for `"end"` (re-sending the final ACK if needed) before exiting.
+4. **Dual-stack receiver:** Server mode opens a single `AF_INET6` UDP socket with `IPV6_V6ONLY` disabled (`0`). When `-a` is omitted, it binds to `::` (accepting both IPv4 and IPv6); IPv4 bind addresses are mapped to `::ffff:<addr>`.
+
+## Prerequisites & build
+
+- Linux
+- `gcc` (C11) and `make`
+- `bash`, `dd`, and `cmp` (for running the transfer test script)
+
+Build the binary from the repository root:
+
+```bash
+make
 ```
+
+This produces `./ipk-rdt`. Remove build artifacts with:
+
+```bash
+make clean
+```
+
+## Usage
+
+```bash
 ./ipk-rdt (-s | -c) -p PORT [-a ADDRESS] [-i INPUT | -o OUTPUT] [-w TIMEOUT]
+./ipk-rdt (-h | --help)
 ```
-
-For usage instructions run `./ipk-rdt (-h | --help)`.
-
-### Options
 
 | Option | Description |
-|--------|-------------|
-| `-h`, `--help` | Print usage to stdout and exit with code 0 |
-| `-s` | Start in **receiver** (server) mode |
-| `-c` | Start in **sender** (client) mode |
-| `-p PORT` | UDP port number to use |
-| `-a ADDRESS` | In server mode: local bind address (default: all interfaces). In client mode: destination hostname or IPv4/IPv6 address |
-| `-i INPUT` | (sender only) Input file to send; use `-` or omit for stdin |
-| `-o OUTPUT` | (receiver only) Output file to write received data to; use `-` or omit for stdout |
-| `-w TIMEOUT` | Timeout in whole seconds (default: 1) |
+|---|---|
+| `-h`, `--help` | Print usage instructions to stdout and exit with code 0 |
+| `-s` | Run in receiver (server) mode |
+| `-c` | Run in sender (client) mode |
+| `-p PORT` | UDP port number (`1`–`65535`) |
+| `-a ADDRESS` | Receiver: local IPv4/IPv6 bind address (default: all interfaces). Sender: required destination hostname or IPv4/IPv6 address |
+| `-i INPUT` | Sender only: input file path (`-` or omitted reads from `stdin`) |
+| `-o OUTPUT` | Receiver only: output file path (`-` or omitted writes to `stdout`) |
+| `-w TIMEOUT` | Positive timeout in whole seconds (default: `1`) |
 
-Exactly one of `-s` or `-c` must be specified.
+Exactly one of `-s` or `-c` must be given; options can be passed in any order.
 
----
+### Examples
 
-## Implemented features
+Transfer a file over IPv4 loopback:
 
-- **UDP-based reliable transfer** — custom protocol on top of UDP providing reliability
-- **handshake** — sender initiates a connection with a handshake
-- **sliding window** — unacknowledged packets are kept in memory and retransmitted on timeout
-- **data integrity check** — each packet carries a checksum
+```bash
+# Terminal 1 (receiver)
+./ipk-rdt -s -p 12345 -o received.bin -w 5
 
----
+# Terminal 2 (sender)
+./ipk-rdt -c -p 12345 -a 127.0.0.1 -i input.bin -w 5
+```
 
-## Design decisions
+Transfer via `stdin` / `stdout` over IPv6 loopback:
 
-- **protocol header:** every packet starts with `checkHeader` struct containing packet number, control number, checksum, and flag indicating the final data packet.
-- **packet numbering:** the starting packet number is random number to reduce the risk of a number collisions.
-- **retransmission rate:** the sender sleeps for some time inbetween retransmissions, the sleep interval scales with the configured timeout.
-- **receiver dual-stack socket:** the server always opens an IPv6 socket with `IPV6_V6ONLY` option set to 0, which accepts both IPv4 and IPv6 connections.
+```bash
+# Terminal 1 (receiver)
+./ipk-rdt -s -p 12345 -a ::1 -o - -w 5 > received.txt
 
----
+# Terminal 2 (sender)
+echo "hello over udp" | ./ipk-rdt -c -p 12345 -a ::1 -i - -w 5
+```
 
 ## Testing
 
-* To run the unit tests run **`make test`** in the **root** folder
-* The **`test/parser-test.c`** tests whether the `parseInputs` function correctly fills the `data` structure for all valid and invalid argument combinations. The **`test/test_transfer.sh`** tests end-to-end file transfer correctness over the local interface. 
+Run both the C unit tests and the end-to-end transfer script:
 
-- **What was tested:** argument parsing and file transfer
-- **Why:** to ensure the parser correctly fills the `data` structure and rejects invalid inputs, and to verify the transfer protocol correctly delivers data of different sizes without corruption
-- **How:** parser tests call `parseInputs` directly and check struct fields; transfer tests run sender and receiver as separate processes over loopback and compare the output file byte-for-byte against the input using `cmp`
-- **Test environment:**
-    - Platform: Linux
-    - Compiler: gcc
-    - Interface: `lo` (loopback)
+```bash
+make test
+```
 
-***BASH TESTS*** (`test/test_transfer.sh`)
+- `test/parser-test.c`: unit tests (35 assertions) covering CLI option parsing, IPv4/IPv6 address resolution, `stdin`/`stdout` flags, default timeout, and invalid or conflicting arguments.
+- `test/test_transfer.sh`: end-to-end loopback tests checking exit codes and byte-for-byte identity (`cmp`) for small text, 100 KB and 1 MB binary files, `stdin`/`stdout` transfers (small and 50 KB), a 1460-byte payload, and an empty file.
 
-1. Test for small data transfer using files (*Small Data (Files)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o out.bin -w 5`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i in.bin -w 5` where `in.bin` contains `Hello IPK RDT!`
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
+## Design decisions & limitations
 
-2. Test for medium data transfer using files (*Medium Data (100KB, Files)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o out.bin -w 5`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i in.bin -w 5` where `in.bin` is 100 KB of random binary data generated by `dd if=/dev/urandom`
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
+- **Linux-only:** Targets Linux (`_GNU_SOURCE`, `clock_gettime`, `poll`, `usleep`, and dual-stack `IPV6_V6ONLY` socket behavior); not intended for macOS or Windows.
+- **Native struct wire format:** `checkHeader` is transmitted directly in host byte order and compiler struct layout, so sender and receiver are expected to share the same ABI/endianness.
+- **No out-of-order receive buffer:** The receiver drops packets whose sequence number is not `lastReceived + 1`, relying on sender Go-Back-N retransmissions.
+- **Loopback test coverage:** `test/test_transfer.sh` validates transfer correctness over `127.0.0.1` without simulated packet loss, delay, or reordering.
 
-3. Test for large data transfer using files (*Large Data (1MB, Files)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o out.bin -w 5`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i in.bin -w 5` where `in.bin` is 1 MB of random binary data
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
+## References
 
-4. Test for small data transfer using stdin/stdout (*Small Data (STDIN/STDOUT)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o - -w 5 > out.bin`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i - -w 5 < in.bin` where `in.bin` contains `Testing STDIN and STDOUT transfer`
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
-
-5. Test for medium data transfer using stdin/stdout (*Medium Data (50KB, STDIN/STDOUT)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o - -w 5 > out.bin`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i - -w 5 < in.bin` where `in.bin` is 50 KB of random binary data
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
-
-6. Test for transfer at MTU boundary (*MTU Boundary (1460 bytes)*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o out.bin -w 5`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i in.bin -w 5` where `in.bin` is exactly 1460 bytes of random data
-    * **expected output:** return code 0 for both, `out.bin` identical to `in.bin`
-    * **actual output:** return code 0 for both, files identical
-
-7. Test for transfer of empty file (*Empty File*)
-    * **input:** receiver: `./ipk-rdt -s -p 12345 -o out.bin -w 5`, sender: `./ipk-rdt -c -p 12345 -a 127.0.0.1 -i in.bin -w 5` where `in.bin` is an empty file
-    * **expected output:** return code 0 for both, `out.bin` empty
-    * **actual output:** return code 0 for both, files identical
-
-***.c TESTS*** (`test/parser-test.c`)
-
-1. Test if all server-side inputs are correctly saved (*testAllInputsServer*)
-    * **input:** `program -s -p 123 -a 127.0.0.1 -o ./test/file.test -w 500 -h`
-    * **expected output:** `parseInputs(...)` returns 0 and the `data` structure has:
-        - `appType == RECEIVER`
-        - `port == 123`
-        - `address == "127.0.0.1"`
-        - `file != NULL`
-        - `timeout == 500000`
-        - `help == true`
-    * **actual output:** `parseInputs(...)` returned 0 and all struct fields matched the expected values
-
-2. Test if all client-side inputs are correctly saved (*testAllInputsClient*)
-    * **input:** `program -c -p 123 -a 127.0.0.1 -i ./test/file.test -w 500`
-    * **expected output:** `parseInputs(...)` returns 0 and the `data` structure has:
-        - `appType == SENDER`
-        - `port == 123`
-        - `file != NULL`
-        - `timeout == 500000`
-        - `help == false`
-        - resolved address matches `127.0.0.1` (either as `AF_INET` or as IPv4-mapped `::ffff:127.0.0.1`)
-    * **actual output:** `parseInputs(...)` returned 0 and all struct fields matched the expected values
-
-3. Test if IPv6 address is correctly resolved (*testIP6sockinaddr*)
-    * **input:** `program -c -p 123 -a ::1`
-    * **expected output:** `parseInputs(...)` returns 0 and the `data` structure has:
-        - `ip6Host.sin6_addr == ::1`
-        - `ipType == AF_INET6`
-    * **actual output:** `parseInputs(...)` returned 0 and struct fields matched the expected values
-
-4. Test if `--help` flag is correctly handled (*testHelpOnly*)
-    * **input:** `program --help`
-    * **expected output:** `parseInputs(...)` returns 0 and `help == true`
-    * **actual output:** `parseInputs(...)` returned 0 and `help == true`
-
-5. Test if missing port is correctly rejected (*testMissingPort*)
-    * **input:** `program -c -i -`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL`
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL`
-
-6. Test if duplicate port is correctly rejected (*testDuplicatePort*)
-    * **input:** `program -p 123 -p 456`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL`
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL`
-
-7. Test if out-of-range port values are rejected (*testInvalidPortValues*)
-    * **input:** `program -p 70000 -s -o -` and `program -p -1 -s -o -`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL` for both
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL` for both
-
-8. Test if duplicate and zero timeout values are rejected (*testDuplicateTimeoutAndInvalidZero*)
-    * **input:** `program -p 123 -w 1 -w 2 -s -o -` and `program -p 123 -w 0 -s -o -`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL` for both
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL` for both
-
-9. Test if unknown option is correctly rejected (*testUnknownOption*)
-    * **input:** `program -x`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL`
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL`
-
-10. Test if wrong mode/file pairings are rejected (*testWrongPairings*)
-    * **input:** `program -c -o out -p 123` and `program -s -i in -p 123`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL` for both
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL` for both
-
-11. Test if `-i -` and `-o -` flags and default timeout work correctly (*testStdinStdoutFlagsAndDefaultTimeout*)
-    * **input:** `program -c -p 123 -a 127.0.0.1 -i -`, then `program -s -p 123 -o -`, then `program -s -p 123 -o ./test/tmp_output`
-    * **expected output:** first call has `file == stdin`, second has `file == stdout`, third has `timeout == MS_IN_SEC` (default)
-    * **actual output:** all three matched expected values
-
-12. Test if duplicate file flag is correctly rejected (*testDuplicateFileFlag*)
-    * **input:** `program -s -o out1 -o out2 -p 123`
-    * **expected output:** `parseInputs(...)` returns `EXIT_FAIL`
-    * **actual output:** `parseInputs(...)` returned `EXIT_FAIL`
-
----
-
-## Known limitations
-
-- **platform:** works on Linux only. Not expected to work on macOS or Windows.
----
-
-## Sources
-
-- AI was used for creating bash test suite, editing *.c* test suite, Makefile and for bug check and specifiaction confirmation in final version of project
 - [RFC 1071 – Computing the Internet Checksum](https://www.rfc-editor.org/rfc/rfc1071)
-- `socket(2)` – [https://www.man7.org/linux/man-pages/man2/socket.2.html](https://www.man7.org/linux/man-pages/man2/socket.2.html)
-- `sendto(3p)` – [https://www.man7.org/linux/man-pages/man3/sendto.3p.html](https://www.man7.org/linux/man-pages/man3/sendto.3p.html)
-- `recv(2)` – [https://www.man7.org/linux//man-pages/man2/recv.2.html](https://www.man7.org/linux//man-pages/man2/recv.2.html)
-- `setsockopt(3p)` – [https://www.man7.org/linux/man-pages/man3/setsockopt.3p.html](https://www.man7.org/linux/man-pages/man3/setsockopt.3p.html)
-- `poll(2)` – [https://www.man7.org/linux/man-pages/man2/poll.2.html](https://www.man7.org/linux/man-pages/man2/poll.2.html)
-- `ipv6(7)` – [https://www.man7.org/linux/man-pages/man7/ipv6.7.html](https://www.man7.org/linux/man-pages/man7/ipv6.7.html)
-- `ip(7)` – [https://man7.org/linux/man-pages/man7/ip.7.html](https://man7.org/linux/man-pages/man7/ip.7.html)
-- `rand(3)` – [https://www.man7.org/linux/man-pages/man3/rand.3.html](https://www.man7.org/linux/man-pages/man3/rand.3.html)
+- [RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768)
+
+## License
+
+Licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).

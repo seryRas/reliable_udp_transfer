@@ -123,7 +123,7 @@ void freePacketArray(packetData *array) {
     for (int i = 0; i < AMOUNT_OF_SAVED_PACKETS; i++)if(array[i].packet) free(array[i].packet);
 }
 
-void printSavedPackets(packetData *array) { //DEBUG function
+void printSavedPackets(packetData *array) { // Debug helper for inspecting buffered packets
     for(int i = 0; i < AMOUNT_OF_SAVED_PACKETS; i++) {
         if(array[i].packet) {
             fprintf(stderr, "%i, %i aa\n", i, ((checkHeader*)(array[i].packet))->packetNumber);
@@ -283,7 +283,7 @@ int sendApp(data *data){
     int sock = openConnection(data, data->ipType == AF_INET ? (struct sockaddr *)&data->ip4Host : (struct sockaddr *)&data->ip6Host);
     if(sock == EXIT_FAIL) return EXIT_FAIL;
     srand(time(NULL));
-    int packetNumber = rand() / 2; //divide by 2 so we dont have to care about overflowing might change later
+    int packetNumber = rand() / 2; // halve rand() to leave headroom against signed int overflow
     int checkNumber = rand();
     if(setupConnection(data->timeout, packetNumber, checkNumber, sock) == EXIT_FAIL) return EXIT_FAIL;
     int res = sendData(data, packetNumber, checkNumber, sock);

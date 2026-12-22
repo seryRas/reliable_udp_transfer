@@ -1,3 +1,13 @@
-.vscode
-parser-test
+# Build outputs
 ipk-rdt
+*.o
+
+# Test artifacts
+test/parser-test
+test/file.test
+test/tmp_output
+out1
+
+# Editor and tool caches
+.vscode/
+.mypy_cache/

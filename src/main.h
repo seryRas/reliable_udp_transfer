@@ -23,9 +23,9 @@
 #define MAX_PORT_VALUE 65535
 #define MAX_MESSAGE_LEN (1200 - sizeof(checkHeader))
 #define AMOUNT_OF_SAVED_PACKETS 30
-#define HANDHSAKE_MESSAGE_LEN 5 //strlen("ahoj")
-#define ENDING_MESSAGE_LEN 4 //strlen("end")
-#define FACTOR_BETWEEN_SENDS 100 // divide timeout by this number to get time to sleep between loops(if timeout is 1 sec the program will sleep for 10ms then send another packet)
+#define HANDHSAKE_MESSAGE_LEN 5 // sizeof("ahoj") including null terminator
+#define ENDING_MESSAGE_LEN 4 // sizeof("end") including null terminator
+#define FACTOR_BETWEEN_SENDS 100 // divide timeout by this factor for sleep interval between retransmissions (e.g. 1s timeout -> 10ms)
 
 typedef enum {
     UNDEF,

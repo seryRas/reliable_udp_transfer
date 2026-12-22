@@ -145,7 +145,7 @@ int getProcessPacket(unsigned char *receivedBuf, checkHeader *receivedHeader, in
     if(buildSendResponse(sock, controlNumber, receivedHeader, returnPacket) == EXIT_FAIL) return EXIT_FAIL;
     return SUCCESS;
 }
-// to poll na konci prerobit
+
 int receivePackets(int sock, data *data, int controlNumber, int lastReceived) {
     struct timespec lastConfirmedTime;
     if(clock_gettime(CLOCK_MONOTONIC, &lastConfirmedTime)) {
